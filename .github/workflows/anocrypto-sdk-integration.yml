@@ -12,8 +12,20 @@ permissions:
   contents: read
 
 jobs:
+  protected-sdk-preflight:
+    name: Enforce protected SDK dispatch hold
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Deny protected SDK execution
+        shell: bash
+        run: |
+          echo 'Protected SDK dispatch is on hold pending independent approval of a private execution and output contract.' >&2
+          exit 1
+
   trusted-sdk-integration:
     name: Build pinned SDK and test Enterprise adapter
+    needs: protected-sdk-preflight
     runs-on: ubuntu-latest
     environment: anocrypto-sdk-integration
     steps:
