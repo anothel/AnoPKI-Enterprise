@@ -114,24 +114,27 @@ Certbot smoke requires Linux/WSL or elevated Windows with certbot installed.
    changed.
 11. Attach route/OpenAPI, operation ID, path/query parameter, config/docs, API error
    mapping, docs validation, and secret baseline scan evidence from CI.
-12. Manually dispatch `.github/workflows/release.yml` from the candidate commit.
-   Attach its run URL and versioned `anopki-release-<run-id>` artifact containing
-   validated service/core archives, full-profile
-   `anopki-enterprise-go-verification.tar.gz`,
-   `anopki-recovery-verification.tar.gz`,
-   `anopki-status-outage-verification.tar.gz`,
-   `anopki-audit-replay-verification.tar.gz`,
-   `anopki-audit-integrity-verification.tar.gz`,
-   `anopki-authorization-boundary-verification.tar.gz`,
-   `anopki-issuer-rollover-verification.tar.gz`,
-   `anopki-postgres-recovery-verification.tar.gz`,
-   `anopki-multi-node-verification.tar.gz`, `anopki-backend-info.json`,
-   `anopki-release-metadata.json`, `SHA256SUMS`, CycloneDX SBOM, and
-   `SIGNING-STATUS.txt`. Enterprise/OpenSSL metadata must record
-   `anocrypto_used=false`, `fallback_enabled=false`, `fallback_used=false`, and
-   `kcmvp_status=not_applicable` without raw `key_ref` values. Manual runs are
-   dry-runs: they have read-only repository
-   permission and cannot sign, tag, publish packages, or create a GitHub Release.
+12. Hold internal candidate execution until the owner separately approves an
+    isolated private runner and restricted evidence vault. Record the exact
+    candidate commit and evidence location in the approved private channel.
+    Required evidence includes validated service/core archives, full-profile
+    `anopki-enterprise-go-verification.tar.gz`,
+    `anopki-recovery-verification.tar.gz`,
+    `anopki-status-outage-verification.tar.gz`,
+    `anopki-audit-replay-verification.tar.gz`,
+    `anopki-audit-integrity-verification.tar.gz`,
+    `anopki-authorization-boundary-verification.tar.gz`,
+    `anopki-issuer-rollover-verification.tar.gz`,
+    `anopki-postgres-recovery-verification.tar.gz`,
+    `anopki-multi-node-verification.tar.gz`, `anopki-backend-info.json`,
+    `anopki-release-metadata.json`, `SHA256SUMS`, CycloneDX SBOM, and
+    `SIGNING-STATUS.txt`. Enterprise/OpenSSL metadata must record
+    `anocrypto_used=false`, `fallback_enabled=false`, `fallback_used=false`, and
+    `kcmvp_status=not_applicable` without raw `key_ref` values. The manual dry-run
+    route is historical. Do not manually dispatch `.github/workflows/release.yml`.
+    Its preflight fails manual runs before checkout, package generation, or
+    artifact upload. If the approved private runner or vault is unavailable,
+    keep internal validation on hold.
 13. Copy and complete the compatibility evidence template from
    [Release evidence](../reference/release-evidence.md).
 14. Keep candidate-specific command results, known gaps, and tag blockers in a

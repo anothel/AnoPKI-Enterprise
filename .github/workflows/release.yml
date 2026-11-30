@@ -10,8 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    name: Validate release trigger
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require a release tag push
+        shell: bash
+        run: |
+          ref="${GITHUB_REF:-}"
+          if [[ "${GITHUB_EVENT_NAME:-}" != push || "${GITHUB_REF_TYPE:-}" != tag ||
+                "$ref" != refs/tags/v?* || "$ref" == refs/tags/v*/* ]] ||
+             ! git check-ref-format "$ref"; then
+            echo "::error::Release artifacts require a push with a valid v-prefixed tag ref."
+            exit 1
+          fi
+
   build-artifacts:
     name: Build release artifacts
+    needs: preflight
     # Keep the required PostgreSQL 16 recovery client/server major aligned.
     runs-on: ubuntu-24.04
     services:
