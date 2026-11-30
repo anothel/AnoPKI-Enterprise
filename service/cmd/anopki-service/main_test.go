@@ -3,17 +3,27 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +31,7 @@ import (
 	"github.com/anothel/anopki/service/internal/corecli"
 	"github.com/anothel/anopki/service/internal/domain"
 	"github.com/anothel/anopki/service/internal/httpapi"
+	"github.com/anothel/anopki/service/internal/lifecycle"
 	"github.com/anothel/anopki/service/internal/observability"
 	"github.com/anothel/anopki/service/internal/store"
 )
@@ -791,6 +802,18 @@ func TestLoadACMEHTTP01VerifierConfigRejectsInvalidBaseURL(t *testing.T) {
 	}
 }
 
+func TestLoadACMEDefaultsConfigBootstrapDisabled(t *testing.T) {
+	t.Setenv("ANOPKI_ACME_DEFAULT_VALIDITY", "")
+	t.Setenv("ANOPKI_ACME_BOOTSTRAP_ISSUER_KEY_REF", filepath.Join(t.TempDir(), "issuer.key"))
+	for _, value := range []string{"", "false"} {
+		t.Setenv("ANOPKI_ACME_BOOTSTRAP_DEFAULTS", value)
+		cfg, err := loadACMEDefaultsConfig()
+		if err != nil || cfg.BootstrapDefaults {
+			t.Fatalf("bootstrap setting %q: enabled = %t, error = %v", value, cfg.BootstrapDefaults, err)
+		}
+	}
+}
+
 func TestLoadACMEDefaultsConfigIncludesIssuerKeyRef(t *testing.T) {
 	t.Setenv("ANOPKI_ACME_BOOTSTRAP_DEFAULTS", "true")
 	t.Setenv("ANOPKI_ACME_DEFAULT_VALIDITY", "12h")
@@ -851,38 +874,230 @@ func TestLoadACMENonceConfigRejectsMemoryInProduction(t *testing.T) {
 	}
 }
 
-func TestEnsureACMESmokeIssuerMaterialWritesCAKey(t *testing.T) {
+func TestBootstrapACMEDefaultsRSASmokeProfile(t *testing.T) {
+	ctx := context.Background()
+	bin := strings.TrimSpace(os.Getenv("ANOPKI_CORE_BIN"))
+	signer := &acmeSmokeTestSigner{Runner: corecli.Runner{Bin: bin}}
+	svc := lifecycle.New(store.NewMemoryStore(), signer, lifecycle.RealClock{}, lifecycle.UUIDGenerator{})
 	keyRef := filepath.Join(t.TempDir(), "issuer.key")
-
-	certPEM, gotKeyRef, err := ensureACMESmokeIssuerMaterial(keyRef)
+	cfg, err := bootstrapACMEDefaults(ctx, svc, 24*time.Hour, keyRef)
 	if err != nil {
-		t.Fatalf("ensureACMESmokeIssuerMaterial returned error: %v", err)
+		t.Fatalf("bootstrapACMEDefaults: %v", err)
 	}
-	if gotKeyRef != keyRef {
-		t.Fatalf("key ref = %q, want %q", gotKeyRef, keyRef)
-	}
-	certBlock, _ := pem.Decode([]byte(certPEM))
-	if certBlock == nil || certBlock.Type != "CERTIFICATE" {
-		t.Fatalf("certificate PEM block = %#v", certBlock)
-	}
-	cert, err := x509.ParseCertificate(certBlock.Bytes)
+	profile, err := svc.GetCertificateProfile(ctx, cfg.DefaultCertificateProfileID)
 	if err != nil {
-		t.Fatalf("ParseCertificate returned error: %v", err)
+		t.Fatalf("GetCertificateProfile: %v", err)
 	}
-	if !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
-		t.Fatalf("certificate is not CA-capable: %#v", cert)
+	if profile.IssuerID != cfg.DefaultIssuerID ||
+		!slices.Equal(profile.AllowedSignatureAlgorithms, []string{"rsa_with_sha256"}) ||
+		len(profile.AllowedKeyAlgorithms) != 0 {
+		t.Fatalf("smoke profile issuer = %q, signature algorithms = %v, subject key algorithms = %v",
+			profile.IssuerID, profile.AllowedSignatureAlgorithms, profile.AllowedKeyAlgorithms)
+	}
+	issuers, err := svc.ListIssuers(ctx)
+	if err != nil || len(issuers) != 1 {
+		t.Fatalf("ListIssuers: got %d issuers, error = %v", len(issuers), err)
+	}
+	issuer := issuers[0]
+	if issuer.ID != profile.IssuerID || issuer.KeyRef != keyRef {
+		t.Fatal("smoke profile did not bind the generated issuer and key reference")
+	}
+	ca := parseACMESmokeTestCertificate(t, issuer.CertificatePEM)
+	now := time.Now()
+	if !ca.BasicConstraintsValid || !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 ||
+		ca.KeyUsage&x509.KeyUsageCRLSign == 0 || len(ca.SubjectKeyId) == 0 ||
+		now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
+		t.Fatal("generated issuer must be a currently valid signing CA with an SKI")
+	}
+	if err := ca.CheckSignatureFrom(ca); err != nil {
+		t.Fatalf("verify generated CA self-signature: %v", err)
 	}
 	keyPEM, err := os.ReadFile(keyRef)
 	if err != nil {
-		t.Fatalf("ReadFile key returned error: %v", err)
+		t.Fatalf("read generated issuer key: %v", err)
 	}
 	keyBlock, _ := pem.Decode(keyPEM)
 	if keyBlock == nil || keyBlock.Type != "PRIVATE KEY" {
-		t.Fatalf("key PEM block = %#v", keyBlock)
+		t.Fatal("generated issuer key must be a PKCS#8 PEM block")
 	}
-	if _, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes); err != nil {
-		t.Fatalf("ParsePKCS8PrivateKey returned error: %v", err)
+	privateKey, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		t.Fatalf("parse generated issuer key: %v", err)
 	}
+	issuerKey, ok := privateKey.(*rsa.PrivateKey)
+	if !ok || !issuerKey.PublicKey.Equal(ca.PublicKey) || ca.SignatureAlgorithm != x509.SHA256WithRSA {
+		t.Fatal("generated CA must use RSA/SHA-256 and match its persisted RSA private key")
+	}
+
+	accountRSA, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA fixture key: %v", err)
+	}
+	accountEC, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-256 fixture key: %v", err)
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	cases := []struct {
+		name       string
+		accountJWK string
+		csrKey     crypto.Signer
+	}{
+		{
+			name: "rsa_account_p256_csr",
+			accountJWK: fmt.Sprintf(`{"e":"%s","kty":"RSA","n":"%s"}`,
+				b64(big.NewInt(int64(accountRSA.E)).Bytes()), b64(accountRSA.N.Bytes())),
+			csrKey: accountEC,
+		},
+		{
+			name: "p256_account_rsa_csr",
+			accountJWK: fmt.Sprintf(`{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`,
+				b64(accountEC.X.FillBytes(make([]byte, 32))), b64(accountEC.Y.FillBytes(make([]byte, 32)))),
+			csrKey: accountRSA,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			const dns = "edge-01.example.test"
+			thumbprint := sha256.Sum256([]byte(tc.accountJWK))
+			account, err := svc.CreateACMEAccount(ctx, "test", lifecycle.CreateACMEAccountRequest{
+				Contacts:             []string{"mailto:ops@example.test"},
+				TermsOfServiceAgreed: true,
+				KeyJWKJSON:           tc.accountJWK,
+				KeyThumbprint:        b64(thumbprint[:]),
+			})
+			if err != nil {
+				t.Fatalf("CreateACMEAccount: %v", err)
+			}
+			order, err := svc.CreateACMEOrder(ctx, "test", lifecycle.CreateACMEOrderRequest{
+				AccountID: account.ID, IdentityID: cfg.DefaultIdentityID, IssuerID: cfg.DefaultIssuerID,
+				CertificateProfileID: profile.ID, RequestedDNSNames: []string{dns},
+				RequestedNotAfter: now.Add(time.Hour),
+			})
+			if err != nil {
+				t.Fatalf("CreateACMEOrder: %v", err)
+			}
+			authzs, err := svc.ListACMEAuthorizations(ctx, order.ID)
+			if err != nil || len(authzs) != 1 {
+				t.Fatalf("ListACMEAuthorizations: got %d, error = %v", len(authzs), err)
+			}
+			challenges, err := svc.ListACMEChallenges(ctx, authzs[0].ID)
+			if err != nil || len(challenges) != 1 {
+				t.Fatalf("ListACMEChallenges: got %d, error = %v", len(challenges), err)
+			}
+			if _, err := svc.CompleteACMEChallenge(ctx, "test", challenges[0].ID); err != nil {
+				t.Fatalf("CompleteACMEChallenge: %v", err)
+			}
+			template := &x509.CertificateRequest{Subject: pkix.Name{CommonName: dns}, DNSNames: []string{dns}}
+			csrDER, err := x509.CreateCertificateRequest(rand.Reader, template, tc.csrKey)
+			if err != nil {
+				t.Fatalf("create CSR: %v", err)
+			}
+			csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
+			signer.requests = nil
+			finalized, err := svc.FinalizeACMEOrder(ctx, "test", order.ID, lifecycle.FinalizeACMEOrderRequest{
+				CSRPEM: csrPEM, RequestedSubject: "CN=" + dns,
+			})
+			if len(signer.requests) != 1 {
+				t.Fatalf("signer called %d times, want one; finalization error = %v", len(signer.requests), err)
+			}
+			req := signer.requests[0]
+			if req.SignatureAlgorithm != "rsa_with_sha256" || req.ProfileID != profile.ID ||
+				req.CSRPEM != csrPEM || req.IssuerCertificatePEM != issuer.CertificatePEM || req.IssuerKeyRef != keyRef {
+				t.Fatal("signer did not receive the RSA/SHA-256 profile, generated issuer, and original CSR")
+			}
+			if bin == "" {
+				if !errors.Is(err, errACMESmokeSignerRecorded) {
+					t.Fatalf("expected recording signer to stop issuance, got %v", err)
+				}
+				return
+			}
+			if err != nil || finalized.Status != domain.ACMEOrderValid {
+				t.Fatalf("FinalizeACMEOrder: status = %q, error = %v", finalized.Status, err)
+			}
+			certificate, err := svc.GetCertificate(ctx, finalized.CertificateID)
+			if err != nil {
+				t.Fatalf("GetCertificate: %v", err)
+			}
+			leaf := parseACMESmokeTestCertificate(t, certificate.CertificatePEM)
+			csr, err := x509.ParseCertificateRequest(csrDER)
+			if err != nil {
+				t.Fatalf("parse generated CSR: %v", err)
+			}
+			if !slices.Equal(leaf.RawSubjectPublicKeyInfo, csr.RawSubjectPublicKeyInfo) ||
+				leaf.SignatureAlgorithm != x509.SHA256WithRSA || !slices.Equal(leaf.DNSNames, []string{dns}) {
+				t.Fatal("issued leaf must retain the CSR key and DNS name with an RSA/SHA-256 signature")
+			}
+			if err := leaf.CheckSignatureFrom(ca); err != nil {
+				t.Fatalf("verify issued leaf against generated CA: %v", err)
+			}
+			t.Run("mismatched_issuer_key", func(t *testing.T) {
+				wrongKeyReq := req
+				wrongKeyReq.IssuerKeyRef = filepath.Join(t.TempDir(), "wrong-issuer.key")
+				if _, _, err := ensureACMESmokeIssuerMaterial(wrongKeyReq.IssuerKeyRef); err != nil {
+					t.Fatalf("generate distinct RSA key: %v", err)
+				}
+				assertACMESmokeSigningRejected(t, signer.Runner, wrongKeyReq, "provider.key_binding_mismatch")
+			})
+			t.Run("mismatched_signature_algorithm", func(t *testing.T) {
+				wrongAlgorithmReq := req
+				wrongAlgorithmReq.SignatureAlgorithm = "ecdsa_with_sha256"
+				assertACMESmokeSigningRejected(t, signer.Runner, wrongAlgorithmReq, "provider.algorithm_mismatch")
+			})
+		})
+	}
+}
+
+func assertACMESmokeSigningRejected(t *testing.T, runner corecli.Runner, req corecli.IssueRequest, code string) {
+	t.Helper()
+	result, err := runner.Issue(context.Background(), req)
+	var commandErr *corecli.CommandError
+	if !errors.As(err, &commandErr) || commandErr.Code != code || result.CertificatePEM != "" {
+		t.Fatalf("expected %s without a certificate, got %v", code, err)
+	}
+}
+
+var errACMESmokeSignerRecorded = errors.New("test signer recorded issuance request")
+
+type acmeSmokeTestSigner struct {
+	corecli.Runner
+	requests []corecli.IssueRequest
+}
+
+func (s *acmeSmokeTestSigner) InspectCSR(ctx context.Context, csrPEM string) (corecli.CSRInfo, error) {
+	if s.Bin != "" {
+		return s.Runner.InspectCSR(ctx, csrPEM)
+	}
+	block, _ := pem.Decode([]byte(csrPEM))
+	if block == nil {
+		return corecli.CSRInfo{}, errors.New("missing CSR PEM block")
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return corecli.CSRInfo{}, err
+	}
+	return corecli.CSRInfo{DNSNames: csr.DNSNames}, csr.CheckSignature()
+}
+
+func (s *acmeSmokeTestSigner) Issue(ctx context.Context, req corecli.IssueRequest) (corecli.IssueResult, error) {
+	s.requests = append(s.requests, req)
+	if s.Bin == "" {
+		return corecli.IssueResult{}, errACMESmokeSignerRecorded
+	}
+	return s.Runner.Issue(ctx, req)
+}
+
+func parseACMESmokeTestCertificate(t *testing.T, certPEM string) *x509.Certificate {
+	t.Helper()
+	block, _ := pem.Decode([]byte(certPEM))
+	if block == nil || block.Type != "CERTIFICATE" {
+		t.Fatal("missing certificate PEM block")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+	return cert
 }
 
 func TestStructuredLogRedactsSecrets(t *testing.T) {
