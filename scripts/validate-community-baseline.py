@@ -100,9 +100,13 @@ REVIEWED_ENTERPRISE_PATCHES = {
         "73cd4d8db22469fe0e322dc71f7284ef7446777d9ed6440159637ca76e7ad9bf",
         "f5f49223c6dc5bc44e18cc96342ea051301ea2acea5e26ec42ac7b957104f46f",
     ),
+    "service/cmd/anopki-service/main.go": (
+        "e2d2d635d6990fa2fb7c9938814f3df749197d470aba0d6aecb30a3750fe31ad",
+        "328e68568a108f5d072f0c8694b012250827829e01e1b8a862b6c57731c3c4fa",
+    ),
     "service/cmd/anopki-service/main_test.go": (
         "cd06896dd896f5754379c0fb8d6e3b5f45204cfe6c3f4abe2467b13bcc3953df",
-        "89b3962d0c519f3574fd2fedf5004d97ad3a612115df267cfa07a5dfd1f3185b",
+        "2480f5e566c27811d78dd0a5e40fa11a7e856d95ef17b31d4b890e1bf5eb67fd",
     ),
     "service/go.mod": (
         "eb867a231ce77fdb953e9c135da82c7e0b669988e7d64d8993756ecd11ea9353",
