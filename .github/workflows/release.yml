@@ -195,10 +195,13 @@ jobs:
           --manifest dist/package-manifest.json
       - run: tar -czf "dist/anopki-service-v${VERSION}-linux-amd64.tar.gz" -C dist anopki-service
       - run: tar -czf "dist/anopki-core-v${VERSION}-linux-amd64.tar.gz" -C dist anopki-core
+      - name: Generate SBOM while release binaries are available
+        run: syft scan dir:dist -o cyclonedx-json=dist/anopki.sbom.cdx.json
+      - name: Validate required Go dependencies in release SBOM
+        run: python scripts/validate-release-sbom.py dist/anopki.sbom.cdx.json
       - run: rm dist/anopki-service dist/anopki-core
       - run: sha256sum dist/*.tar.gz dist/anopki-backend-info.json dist/anopki-release-metadata.json dist/package-manifest.json > dist/SHA256SUMS
       - run: python scripts/validate-release-artifacts.py dist
-      - run: syft scan dir:dist -o cyclonedx-json=dist/anopki.sbom.cdx.json
       - name: Add deterministic internal validation package to dry-run evidence
         if: env.PACKAGE_CLASS == 'internal-validation'
         run: cp .tmp/anopki-enterprise-openssl-internal.* dist/
