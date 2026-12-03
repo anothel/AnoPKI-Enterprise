@@ -339,10 +339,13 @@ This is a lifecycle-service implementation in progress. Core lifecycle, profile 
 ### Trusted AnoCrypto-C SDK integration
 
 Ordinary pull-request CI keeps external SDK integration separate. The protected
-manual workflow builds, tests, installs, hashes, and consumes the external SDK
-from an exact source commit. It runs selected-profile tests, including PKI
-operation parity and no-fallback checks. The SDK evidence contract is in
-`sdk-manifests/anocrypto-c/README.md`.
+SDK workflow retains its historical exact-source build, test, install, hash,
+PKI operation parity, and no-fallback design. Its current fail-closed preflight
+blocks protected SDK execution before source access. Do not dispatch this
+workflow on any ref, including older refs without the preflight. Execution
+remains on hold until the owner separately approves a private execution and
+output contract; original Q9 evidence and qualification gates remain required.
+The SDK evidence contract is in `sdk-manifests/anocrypto-c/README.md`.
 
 The Enterprise AnoCrypto-C adapter source declares eight PKI operation
 capabilities. [Historical P3-11 evidence](docs/enterprise/anocrypto-handoff-current-status.md)
