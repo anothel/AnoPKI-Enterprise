@@ -101,6 +101,15 @@ def reject_nonstandard_number(_: str) -> None:
     raise ValueError("nonstandard JSON number")
 
 
+def purl_identity(purl: object) -> tuple[str, str] | None:
+    """Return the package and subpath used to detect conflicting records."""
+    if not isinstance(purl, str):
+        return None
+    coordinate, _, subpath = purl.partition("#")
+    package = coordinate.split("?", 1)[0].split("@", 1)[0]
+    return package, subpath
+
+
 def validate_sbom(path: Path) -> None:
     source = read_utf8(path, MAX_SBOM_BYTES, "release SBOM")
     try:
@@ -117,12 +126,13 @@ def validate_sbom(path: Path) -> None:
         raise ValidationError("invalid release SBOM component shape")
 
     for name, (version, purl) in REQUIRED_MODULES.items():
-        # Either field can identify a candidate, so a conflicting record
-        # cannot hide behind a valid record or masquerade as an unrelated one.
+        # Detect conflicts across versions while keeping Go major-version
+        # subpaths distinct. Acceptance below still requires every exact field.
+        identity = purl_identity(purl)
         matches = [
             component
             for component in components
-            if component.get("name") == name or component.get("purl") == purl
+            if component.get("name") == name or purl_identity(component.get("purl")) == identity
         ]
         if not matches:
             raise ValidationError(f"missing required module {name}")

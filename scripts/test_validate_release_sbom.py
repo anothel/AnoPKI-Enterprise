@@ -153,6 +153,58 @@ class ReleaseSBOMTests(unittest.TestCase):
                         "duplicate required module " + PGX["name"],
                     )
 
+    def test_rejects_alternate_name_and_wrong_version_conflicts_in_either_order(self) -> None:
+        for module, other, conflict in [
+            (
+                PGX,
+                SQLITE,
+                {
+                    "type": "library",
+                    "name": "github.com/jackc/pgx",
+                    "version": "v5.9.3",
+                    "purl": "pkg:golang/github.com/jackc/pgx@v5.9.3#v5",
+                },
+            ),
+            (
+                SQLITE,
+                PGX,
+                {
+                    "type": "library",
+                    "name": "sqlite",
+                    "version": "v1.34.6",
+                    "purl": "pkg:golang/modernc.org/sqlite@v1.34.6",
+                },
+            ),
+        ]:
+            for first, second in [(module, conflict), (conflict, module)]:
+                with self.subTest(module=module["name"], first=first["name"]):
+                    self.assert_rejected(
+                        self.run_validator({**VALID, "components": [first, other, second]}),
+                        "duplicate required module " + module["name"],
+                    )
+            with self.subTest(module=module["name"], conflict_only=True):
+                self.assert_rejected(
+                    self.run_validator({**VALID, "components": [conflict, other]}),
+                    f"{module['name']} has invalid name",
+                )
+
+    def test_accepts_distinct_modules_with_related_purl_paths(self) -> None:
+        unrelated = [
+            {
+                "type": "library",
+                "name": "github.com/jackc/pgx/v4",
+                "version": "v4.18.3",
+                "purl": "pkg:golang/github.com/jackc/pgx@v4.18.3#v4",
+            },
+            {
+                "type": "library",
+                "name": "modernc.org/sqlite-extra",
+                "version": "v1.34.6",
+                "purl": "pkg:golang/modernc.org/sqlite-extra@v1.34.6",
+            },
+        ]
+        self.assert_success(self.run_validator({**VALID, "components": [PGX, SQLITE, *unrelated]}))
+
     def test_rejects_wrong_bom_identity(self) -> None:
         for key, value in [("bomFormat", "SPDX"), ("specVersion", "1.5"), ("specVersion", 1.6)]:
             with self.subTest(key=key, value=value):
