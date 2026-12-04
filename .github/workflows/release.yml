@@ -200,8 +200,10 @@ jobs:
       - name: Validate required Go dependencies in release SBOM
         run: python scripts/validate-release-sbom.py dist/anopki.sbom.cdx.json
       - run: rm dist/anopki-service dist/anopki-core
-      - run: sha256sum -- *.tar.gz anopki-backend-info.json anopki-release-metadata.json package-manifest.json > SHA256SUMS
-        working-directory: dist
+      - shell: bash
+        run: |
+          sha256sum dist/*.tar.gz dist/anopki-backend-info.json dist/anopki-release-metadata.json dist/package-manifest.json |
+            sed 's|  dist/|  |' > dist/SHA256SUMS
       - run: python scripts/validate-release-artifacts.py dist
       - name: Add deterministic internal validation package to dry-run evidence
         if: env.PACKAGE_CLASS == 'internal-validation'
