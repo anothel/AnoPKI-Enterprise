@@ -21,7 +21,7 @@ Historical record from 2026-07-11: [v0.1.0-alpha.0 candidate evidence](release-c
 | Community boundary | `scripts/validate-community-boundary.py` | CI `community-boundary` job. |
 | Secret baseline | `scripts/security-baseline-scan.py` | CI `secret-baseline` job and README smoke checklist. |
 | SBOM | `syft` CycloneDX JSON | Release workflow writes `dist/anopki.sbom.cdx.json`. |
-| Artifact signing | `cosign` keyless signing | Tag-only publish job signs checksums, SBOM, and archives; manual dry-runs record signing as skipped. |
+| Artifact signing | `cosign` keyless signing | Tag-only publish job signs checksums, SBOM, and archives; historical manual dry-runs recorded signing as skipped. An approved private internal candidate remains unsigned. |
 
 ## Release Artifacts
 
@@ -54,21 +54,27 @@ Pre-1.0 releases distribute archives, not installers or container images:
 - cosign signatures and transparency-log references for archives, checksums,
   and SBOM.
 
-The manually dispatched release workflow first runs the Enterprise distribution
-gate and is currently blocked. If that gate is later closed by approved evidence,
-the read-only build job creates Linux amd64 service/core archives, records
-the Enterprise supported-Go full evidence wrapper, records `anopki-core backend
-info`, generates Enterprise/OpenSSL release metadata and the explicitly
-non-customer `internal-validation` package manifest, writes checksums for
-archives and metadata, validates exact schema consistency,
-generates a CycloneDX SBOM with `syft`, records signing as skipped, and uploads
-the `dist/` directory only to the workflow run.
+The current Enterprise release preflight requires a valid release tag push and
+rejects manual dispatch before checkout, package generation, or artifact upload.
+Do not manually dispatch `.github/workflows/release.yml` on any ref, including
+older refs without the preflight. The former manual dry-run route is historical;
+it is not an authorized candidate path. The dated candidate evidence linked
+above remains historical and does not authorize a new run.
 
-Manually dispatched dry-run archives use `internal-validation` and are not a
-customer package. A tag build selects `customer-release`; generation and the
-publish job both fail closed unless its separate allow-list, commercial license,
-third-party notices, hosted qualification, and commercial authorization are
-complete.
+Internal Enterprise/OpenSSL candidate execution is on hold until the owner
+separately approves an isolated private runner and restricted evidence vault.
+Follow the current [release process](../runbooks/release-process.md). Preserve
+Linux amd64 service/core archives, full supported-Go evidence, `anopki-core backend
+info`, exact Enterprise/OpenSSL release metadata, the non-customer
+`internal-validation` package manifest, checksums, schema validation, CycloneDX
+SBOM generated with `syft`, and explicit unsigned-internal signing status.
+Retain the evidence only in the approved private destination; no public Actions
+artifact upload or fallback. This is a required evidence set, not a completed
+build or qualification.
+
+A tag build selects `customer-release`; generation and the publish job both
+fail closed unless its separate allow-list, commercial license, third-party
+notices, hosted qualification, and commercial authorization are complete.
 
 Publishing is a separate job limited to a matching `v*` tag push. It requires
 a signed annotated tag and the `release` GitHub environment before receiving
